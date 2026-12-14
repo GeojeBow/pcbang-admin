@@ -3,8 +3,8 @@
 const { createClient } = window.supabase;
 
 // 화면 버전 (업데이트할 때마다 올린다)
-const APP_VERSION = '1.9.0';
-const APP_UPDATED = '2026-12-14 10:50';
+const APP_VERSION = '1.9.1';
+const APP_UPDATED = '2026-12-15 06:45';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -937,7 +937,7 @@ function openRules(id) {
   renderRules();
 }
 function closeRules(force) {
-  if (!force && RL.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return;
+  if (!force && RL.dirty && !confirm('아직 저장하지 않았어요. 이대로 닫으면 아이 PC에는 바뀐 내용이 적용되지 않아요.\n저장하지 않고 닫을까요?')) return;
   RL.seat = null; $('#rlModal').classList.add('hidden');
 }
 $('#rlClose').onclick = () => closeRules();
@@ -952,6 +952,8 @@ function renderRules() {
   if (!RL.seat) return;
   const d = RL.d, seen = S.seen?.get(RL.seat) || { apps: [], sites: [] };
   $('#rlTitle').textContent = `🛡 ${seatName(RL.seat)} 사용 제한`;
+  $('#rlNow').innerHTML = `지금 적용 중: <b>${esc(rulesSummary(RL.seat).replace(/^🛡 /, ''))}</b>${RL.dirty ? '<br><span class="rl-bad">바꾼 내용은 아래 [저장하고 바로 적용]을 눌러야 적용돼요</span>' : ''}`;
+  $('#rlOffAll').classList.toggle('hidden', !rlOn(RL.seat));
   $('#rlAppsOn').checked = d.apps_on;
   $('#rlAppsBody').classList.toggle('dim', !d.apps_on);
   $('#rlApps').innerHTML = d.apps_allow.map((e) => chip(rlLabel(e), rlLabel(e) === e ? '' : e, `data-rlapp-del="${esc(e)}"`)).join('')
@@ -1025,8 +1027,20 @@ $('#rlBlockForm').onsubmit = (e) => { e.preventDefault(); if (addSites('sites_bl
 $('#rlStudy').onclick = () => addSites('sites_allow', STUDY_SITES.join(' '));
 $('#rlWebtoon').onclick = () => addSites('sites_block', WEBTOON_SITES.join(' '));
 const rlRow = (seatId, d) => ({ seat_id: seatId, ...d, updated_at: new Date().toISOString() });
+// 모든 제한 풀기: 목록은 남겨 두고 끄기만 한다 (바로 저장)
+$('#rlOffAll').onclick = async () => {
+  const id = RL.seat;
+  if (!confirm(`${seatName(id)}의 프로그램·사이트 제한을 모두 풀까요? (허용 목록은 남아 있어서 나중에 다시 켤 수 있어요)`)) return;
+  RL.d.apps_on = false; RL.d.sites_mode = 'off';
+  const { data, error } = await sb.from('seat_rules').upsert(rlRow(id, RL.d)).select().single();
+  if (error) return toast('저장 실패: ' + error.message);
+  S.rules.set(id, data); RL.dirty = false;
+  renderRules(); renderSeats(); renderModal();
+  toast('🔓 모든 제한을 풀었어요. 몇 초 안에 PC에 적용돼요.');
+};
 $('#rlSave').onclick = async () => {
   const id = RL.seat, d = RL.d;
+  if (d.sites_mode === 'block' && !d.sites_block.length) d.sites_mode = 'off'; // 막을 사이트가 없으면 제한 없음
   if (d.apps_on && !d.apps_allow.length && !confirm('허용한 프로그램이 하나도 없어요. 저장하면 아이 PC의 모든 프로그램이 꺼져요. 저장할까요?')) return;
   if (d.sites_mode === 'allow' && !d.sites_allow.length && !confirm('허용한 사이트가 하나도 없어요. 저장하면 모든 사이트가 막혀요. 저장할까요?')) return;
   const { data, error } = await sb.from('seat_rules').upsert(rlRow(id, d)).select().single();

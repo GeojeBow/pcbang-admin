@@ -274,3 +274,6 @@ main { padding: 16px; max-width: 1400px; margin: 0 auto; }
 @media (prefers-color-scheme: dark) { .rl-warn { background: #78350f; color: #fde68a; } }
 #rlCopy { margin-top: 8px; }
 #rlModal .meta { color: var(--muted); font-size: 13px; }
+.rl-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+#rlSave { position: sticky; bottom: 0; box-shadow: 0 -6px 16px var(--card); }
+#rlOffAll { white-space: nowrap; flex-shrink: 0; }

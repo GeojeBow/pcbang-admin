@@ -3,8 +3,8 @@
 const { createClient } = window.supabase;
 
 // 화면 버전 (업데이트할 때마다 올린다)
-const APP_VERSION = '1.9.1';
-const APP_UPDATED = '2026-12-15 06:45';
+const APP_VERSION = '1.9.2';
+const APP_UPDATED = '2026-12-15 07:20';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -262,7 +262,7 @@ async function subscribe() {
       for (const metas of Object.values(control.presenceState())) {
         for (const m of metas) if (m.role === 'agent' && m.seatId) S.agentVer.set(m.seatId, m);
       }
-      renderSeats(); renderModal();
+      renderSeats(); renderModal(); if (RL.seat) renderRules();
     })
     .on('broadcast', { event: 'thumb' }, ({ payload }) => {
       if (!payload?.seatId) return;
@@ -437,7 +437,7 @@ function renderModal() {
   if (ag) $('#mAngelOff').onclick = () => releaseAngel(ag);
   const myAngels = activeAngelsOf(id);
   $('#mAngels').textContent = S.angels == null ? '수호천사: SQL 설정 필요' : myAngels.length ? `👼 수호천사 발동권 ${myAngels.length}장 보유` : '수호천사 발동권 없음';
-  $('#mRules').textContent = rulesSummary(id);
+  $('#mRules').innerHTML = `${esc(rulesSummary(id))}<br><small class="meta">${esc(guestRulesText(id))}</small>`;
   renderChatBox($('#mChat'), id);
   renderSeatUsageLine(id);
 }
@@ -922,6 +922,18 @@ function rulesSummary(id) {
   if (r?.sites_mode === 'block') parts.push(`사이트 ${(r.sites_block || []).length}곳 막음`);
   return parts.length ? `🛡 ${parts.join(' · ')}` : '사용 제한 없음';
 }
+// 아이 PC가 알려 준 '실제로 적용된 제한' (손님 1.9.1 이상, 켜져 있을 때만)
+function guestRulesText(id) {
+  const s = S.seats.get(id);
+  if (!s || !isOnline(s)) return '아이 PC가 꺼져 있어서 확인할 수 없어요.';
+  const m = S.agentVer?.get(id);
+  if (!m?.rules) return '아이 PC 프로그램이 1.9.1로 업데이트되면 여기서 실제 적용 상태를 볼 수 있어요.';
+  const r = m.rules;
+  const apps = r.appsOn ? `프로그램 ${r.apps}개만` : '프로그램 제한 없음';
+  const sites = r.sitesMode === 'allow' ? `사이트 ${r.sites}곳만` : r.sitesMode === 'block' ? `사이트 ${r.sites}곳 막음` : '사이트 제한 없음';
+  const gate = r.proxy == null ? '' : /127\.0\.0\.1:178/.test(r.proxy) && /^\d+/.test(r.proxy) && (Number(r.proxy.split('|')[0]) & 2) ? ' · 인터넷 관문 켜짐' : ' · 인터넷 관문 꺼짐';
+  return `아이 PC 확인: ${apps} · ${sites}${gate}${r.fixes ? ` · 인터넷 설정 되돌림 ${r.fixes}번` : ''}`;
+}
 const rlOn = (id) => { const r = rulesOf(id); return !!r && (r.apps_on || r.sites_mode !== 'off'); };
 
 const RL = { seat: null, d: null, dirty: false };
@@ -954,6 +966,7 @@ function renderRules() {
   $('#rlTitle').textContent = `🛡 ${seatName(RL.seat)} 사용 제한`;
   $('#rlNow').innerHTML = `지금 적용 중: <b>${esc(rulesSummary(RL.seat).replace(/^🛡 /, ''))}</b>${RL.dirty ? '<br><span class="rl-bad">바꾼 내용은 아래 [저장하고 바로 적용]을 눌러야 적용돼요</span>' : ''}`;
   $('#rlOffAll').classList.toggle('hidden', !rlOn(RL.seat));
+  $('#rlGuest').textContent = guestRulesText(RL.seat);
   $('#rlAppsOn').checked = d.apps_on;
   $('#rlAppsBody').classList.toggle('dim', !d.apps_on);
   $('#rlApps').innerHTML = d.apps_allow.map((e) => chip(rlLabel(e), rlLabel(e) === e ? '' : e, `data-rlapp-del="${esc(e)}"`)).join('')

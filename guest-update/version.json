@@ -1,7 +1,7 @@
 {
-  "version": "1.8.0",
-  "bundle": "bundle-1.8.0.json",
-  "size": 209848,
-  "sha256": "e2955708dbdc9d7eb8794c612759bcb6bb0d5ab324705f3f6e99389e40728028",
-  "date": "2026-12-13T13:59:51.112Z"
+  "version": "1.9.0",
+  "bundle": "bundle-1.9.0.json",
+  "size": 238810,
+  "sha256": "0d24e3aa3c61eb19046ab03acfadc7ae18a7cb4ecf8bd038e2d469fc07f58057",
+  "date": "2026-12-14T01:30:07.330Z"
 }

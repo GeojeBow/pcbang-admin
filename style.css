@@ -277,3 +277,5 @@ main { padding: 16px; max-width: 1400px; margin: 0 auto; }
 .rl-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
 #rlSave { position: sticky; bottom: 0; box-shadow: 0 -6px 16px var(--card); }
 #rlOffAll { white-space: nowrap; flex-shrink: 0; }
+.rl-guest { font-size: 13px; color: var(--muted); margin: 6px 2px 0; }
+#mRules small { font-size: 12px; }

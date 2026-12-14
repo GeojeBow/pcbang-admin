@@ -3,8 +3,8 @@
 const { createClient } = window.supabase;
 
 // 화면 버전 (업데이트할 때마다 올린다)
-const APP_VERSION = '1.7.1';
-const APP_UPDATED = '2026-11-08 06:58';
+const APP_VERSION = '1.9.0';
+const APP_UPDATED = '2026-12-14 10:50';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -31,6 +31,8 @@ const S = {
   menu: [],
   passes: [],           // 추가 이용권 (null = 아직 SQL 설정 안 됨)
   angels: [],           // 수호천사 발동권 (null = 아직 SQL 설정 안 됨)
+  rules: new Map(),     // 사용 제한 seatId -> seat_rules (null = 아직 SQL 설정 안 됨)
+  seen: new Map(),      // seatId -> seat_seen (켠 적 있는 프로그램, 막힌 사이트)
   pending: new Map(),   // seatId -> [commands 미실행]
   openSeat: null,
   openChat: null,
@@ -128,6 +130,9 @@ async function loadAll() {
   S.passes = ps.error ? null : ps.data || [];
   const ag = await sb.from('angel_passes').select('*').order('created_at', { ascending: false }).limit(300);
   S.angels = ag.error ? null : ag.data || [];
+  const [rl, sn] = await Promise.all([sb.from('seat_rules').select('*'), sb.from('seat_seen').select('*')]);
+  S.rules = rl.error ? null : new Map((rl.data || []).map((r) => [r.seat_id, r]));
+  S.seen = new Map((sn.data || []).map((r) => [r.seat_id, r]));
 }
 function pushMsg(m) {
   const list = S.messages.get(m.seat_id) || [];
@@ -231,6 +236,15 @@ async function subscribe() {
       }
       renderAngels(); renderModal(); renderSeats();
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'seat_rules' }, (p) => {
+      if (!S.rules) return;
+      if (p.eventType === 'DELETE') S.rules.delete(p.old.seat_id); else S.rules.set(p.new.seat_id, p.new);
+      renderSeats(); renderModal();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'seat_seen' }, (p) => {
+      if (p.eventType === 'DELETE') S.seen.delete(p.old.seat_id); else S.seen.set(p.new.seat_id, p.new);
+      if (RL.seat) renderRules();
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'commands' }, (p) => {
       if (p.eventType === 'DELETE') {
         for (const [k, l] of S.pending) S.pending.set(k, l.filter((x) => x.id !== p.old.id));
@@ -321,7 +335,7 @@ function renderSeats() {
     const st = statusOf(s), rem = remainingOf(s), thumb = S.thumbs.get(s.id), un = unreadOf(s.id);
     return `<button class="seat ${st.cls === 'off' ? 'off' : ''}" data-seat="${s.id}">
       <div class="thumb">${thumb && isOnline(s) ? `<img data-thumb="${s.id}" src="${thumb}" alt="">` : `<span>${isOnline(s) ? '화면 대기 중' : '꺼짐'}</span>`}
-        ${isOnline(s) && s.locked ? '<span class="lockico">🔒</span>' : ''}${angelOf(s.id) ? `<span class="ag-tag">👼 보호 <span data-agleft="${s.id}">${agLeft(angelOf(s.id))}</span></span>` : ''}</div>
+        ${isOnline(s) && s.locked ? '<span class="lockico">🔒</span>' : ''}${rlOn(s.id) ? '<span class="rl-tag">🛡 제한</span>' : ''}${angelOf(s.id) ? `<span class="ag-tag">👼 보호 <span data-agleft="${s.id}">${agLeft(angelOf(s.id))}</span></span>` : ''}</div>
       <div class="info">
         <div class="name"><span>${esc(s.name)} ${un ? `<b class="badge">${un}</b>` : ''}</span><span class="pill ${st.cls}">${st.label}</span></div>
         <div class="time ${rem != null && rem <= 300 && !s.locked ? 'low' : ''}" data-time="${s.id}">${rem == null ? '자유 이용' : fmtTime(rem)}</div>
@@ -423,6 +437,7 @@ function renderModal() {
   if (ag) $('#mAngelOff').onclick = () => releaseAngel(ag);
   const myAngels = activeAngelsOf(id);
   $('#mAngels').textContent = S.angels == null ? '수호천사: SQL 설정 필요' : myAngels.length ? `👼 수호천사 발동권 ${myAngels.length}장 보유` : '수호천사 발동권 없음';
+  $('#mRules').textContent = rulesSummary(id);
   renderChatBox($('#mChat'), id);
   renderSeatUsageLine(id);
 }
@@ -874,6 +889,161 @@ function renderAngels() {
     S.angels = S.angels.filter((a) => String(a.id) !== String(b.dataset.agdel)); renderAngels();
   }));
 }
+
+// ---------- 사용 제한 (허용한 프로그램·사이트만) ----------
+// seat_rules: 관리자가 정한 규칙 / seat_seen: 손님 PC가 알려 준 '켠 적 있는 프로그램'과 '막힌 사이트'
+const WEBTOON_SITES = ['comic.naver.com', 'webtoon.kakao.com', 'page.kakao.com', 'webtoons.com', 'lezhin.com', 'toptoon.com', 'bomtoon.com', 'toomics.com', 'mrblue.com', 'kidmang.com'];
+const STUDY_SITES = ['ebs.co.kr', 'ebsi.co.kr', 'ebsoc.co.kr', 'edunet.net'];
+function rlHost(h) {
+  let s = String(h || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '');
+  if ((s.match(/:/g) || []).length === 1) s = s.replace(/:\d+$/, '');
+  return s.replace(/\.$/, '').replace(/^\*\./, '').replace(/^www\./, '');
+}
+function rlExe(e) {
+  let s = String(e || '').trim().toLowerCase().replace(/\\/g, '/').split('/').pop();
+  if (!s) return '';
+  return s.endsWith('.exe') ? s : s + '.exe';
+}
+function rlBase(h) {
+  if (/^[\d.]+$/.test(h) || h.includes(':')) return h;
+  const p = h.split('.');
+  if (p.length <= 2) return h;
+  const two = /^(co|or|go|ac|ne|re|pe|ms|hs|es|sc|kg|com|net|org|edu|gov)$/.test(p[p.length - 2]) && p[p.length - 1].length === 2;
+  return p.slice(two ? -3 : -2).join('.');
+}
+const rlMatch = (h, list) => list.some((d) => h === d || h.endsWith('.' + d));
+const rulesOf = (id) => S.rules?.get(id) || null;
+function rulesSummary(id) {
+  if (S.rules == null) return '사용 제한: SQL 설정 필요';
+  const r = rulesOf(id);
+  const parts = [];
+  if (r?.apps_on) parts.push(`프로그램 ${(r.apps_allow || []).length}개만`);
+  if (r?.sites_mode === 'allow') parts.push(`사이트 ${(r.sites_allow || []).length}곳만`);
+  if (r?.sites_mode === 'block') parts.push(`사이트 ${(r.sites_block || []).length}곳 막음`);
+  return parts.length ? `🛡 ${parts.join(' · ')}` : '사용 제한 없음';
+}
+const rlOn = (id) => { const r = rulesOf(id); return !!r && (r.apps_on || r.sites_mode !== 'off'); };
+
+const RL = { seat: null, d: null, dirty: false };
+function openRules(id) {
+  if (S.rules == null) return toast('사용 제한을 쓰려면 먼저 Supabase에서 사용제한 SQL을 한 번 실행해 주세요.');
+  const r = rulesOf(id) || {};
+  RL.seat = id; RL.dirty = false;
+  RL.d = {
+    apps_on: !!r.apps_on, apps_allow: [...(r.apps_allow || [])], apps_labels: { ...(r.apps_labels || {}) },
+    sites_mode: r.sites_mode || 'off', sites_allow: [...(r.sites_allow || [])], sites_block: [...(r.sites_block || [])],
+  };
+  $('#rlModal').classList.remove('hidden');
+  renderRules();
+}
+function closeRules(force) {
+  if (!force && RL.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return;
+  RL.seat = null; $('#rlModal').classList.add('hidden');
+}
+$('#rlClose').onclick = () => closeRules();
+$('#rlModal').onclick = (e) => { if (e.target.id === 'rlModal') closeRules(); };
+$('#mRulesBtn').onclick = () => openRules(S.openSeat);
+const rlChange = () => { RL.dirty = true; renderRules(); };
+const rlLabel = (exe) => RL.d.apps_labels[exe] || (S.seen?.get(RL.seat)?.apps || []).find((a) => a.exe === exe)?.label || exe;
+function chip(text, sub, attr) {
+  return `<span class="rl-chip">${esc(text)}${sub ? ` <small>${esc(sub)}</small>` : ''}<button type="button" ${attr} title="빼기">✕</button></span>`;
+}
+function renderRules() {
+  if (!RL.seat) return;
+  const d = RL.d, seen = S.seen?.get(RL.seat) || { apps: [], sites: [] };
+  $('#rlTitle').textContent = `🛡 ${seatName(RL.seat)} 사용 제한`;
+  $('#rlAppsOn').checked = d.apps_on;
+  $('#rlAppsBody').classList.toggle('dim', !d.apps_on);
+  $('#rlApps').innerHTML = d.apps_allow.map((e) => chip(rlLabel(e), rlLabel(e) === e ? '' : e, `data-rlapp-del="${esc(e)}"`)).join('')
+    || '<span class="meta">아직 허용한 프로그램이 없어요.</span>';
+  const warn = [];
+  if (d.apps_on && !d.apps_allow.length) warn.push('허용한 프로그램이 없어서 브라우저·게임 등 모든 프로그램이 꺼져요.');
+  if (d.apps_on && d.sites_mode !== 'off' && !d.apps_allow.some((e) => ['chrome.exe', 'msedge.exe', 'whale.exe'].includes(e))) warn.push('인터넷을 쓰려면 브라우저(크롬 chrome.exe · 엣지 msedge.exe · 웨일 whale.exe)도 허용해야 해요.');
+  $('#rlWarn').innerHTML = warn.map((w) => `<div>⚠️ ${esc(w)}</div>`).join('');
+  $('#rlWarn').classList.toggle('hidden', !warn.length);
+  const apps = [...(seen.apps || [])].sort((a, b) => (a.last < b.last ? 1 : -1));
+  $('#rlSeenApps').innerHTML = apps.map((a) => {
+    const on = d.apps_allow.includes(a.exe);
+    return `<div class="rl-row"><div class="grow"><b>${esc(a.label || a.exe)}</b> <small class="meta">${esc(a.exe)}</small><br>
+      <small class="meta">마지막 ${esc(shortDate(a.last))}${a.blocked ? ` · <span class="rl-bad">막힘 ${a.blocked}번</span>` : ''}${a.cant ? ' · ⚠️ 관리자 권한으로 켜져 끌 수 없었어요' : ''}</small></div>
+      <button type="button" class="btn small ${on ? 'rl-ok' : 'primary'}" data-rlapp-toggle="${esc(a.exe)}" data-label="${esc(a.label || '')}">${on ? '✓ 허용됨' : '허용'}</button></div>`;
+  }).join('') || '<p class="meta">아직 기록이 없어요. 아이 PC에서 프로그램을 켜면 여기에 나타나요 (손님 PC 1.9.0 이상).</p>';
+  $$('[name="rlMode"]').forEach((r) => (r.checked = r.value === d.sites_mode));
+  $('#rlAllowBox').classList.toggle('hidden', d.sites_mode !== 'allow');
+  $('#rlBlockBox').classList.toggle('hidden', d.sites_mode === 'off');
+  $('#rlSitesAllow').innerHTML = d.sites_allow.map((h) => chip(h, '', `data-rlsite-del="${esc(h)}"`)).join('') || '<span class="meta">아직 허용한 사이트가 없어요. 이대로면 모든 사이트가 막혀요.</span>';
+  $('#rlSitesBlock').innerHTML = d.sites_block.map((h) => chip(h, '', `data-rlblock-del="${esc(h)}"`)).join('') || '<span class="meta">없음</span>';
+  const sites = [...(seen.sites || [])].sort((a, b) => (a.last < b.last ? 1 : -1));
+  $('#rlSeenSites').innerHTML = d.sites_mode === 'off' ? '<p class="meta">사이트 제한이 꺼져 있어요.</p>' : sites.map((s) => {
+    const base = rlBase(s.host);
+    const allowed = d.sites_mode === 'allow' ? rlMatch(s.host, d.sites_allow) && !rlMatch(s.host, d.sites_block) : !rlMatch(s.host, d.sites_block);
+    const btns = allowed ? '<span class="rl-ok-t">✓ 이제 열림</span>'
+      : rlMatch(s.host, d.sites_block) ? `<button type="button" class="btn small" data-rlunblock="${esc(s.host)}">막기 풀기</button>`
+      : `<button type="button" class="btn small primary" data-rlallow="${esc(s.host)}">허용</button>${base !== s.host ? `<button type="button" class="btn small" data-rlallow="${esc(base)}">${esc(base)} 전체</button>` : ''}`;
+    return `<div class="rl-row"><div class="grow"><b>${esc(s.host)}</b><br><small class="meta">${esc(shortDate(s.last))} · ${s.n}번 막힘</small></div><div class="rl-btns">${btns}</div></div>`;
+  }).join('') || '<p class="meta">아직 막힌 사이트가 없어요.</p>';
+  $('#rlSave').textContent = RL.dirty ? '저장하고 바로 적용' : '저장됨';
+  $('#rlSave').disabled = !RL.dirty;
+  $('#rlCopy').classList.toggle('hidden', S.seats.size < 2);
+
+  $$('[data-rlapp-del]').forEach((b) => (b.onclick = () => { d.apps_allow = d.apps_allow.filter((e) => e !== b.dataset.rlappDel); rlChange(); }));
+  $$('[data-rlapp-toggle]').forEach((b) => (b.onclick = () => {
+    const e = b.dataset.rlappToggle;
+    if (d.apps_allow.includes(e)) d.apps_allow = d.apps_allow.filter((x) => x !== e);
+    else { d.apps_allow.push(e); if (b.dataset.label) d.apps_labels[e] = b.dataset.label; }
+    rlChange();
+  }));
+  $$('[data-rlsite-del]').forEach((b) => (b.onclick = () => { d.sites_allow = d.sites_allow.filter((h) => h !== b.dataset.rlsiteDel); rlChange(); }));
+  $$('[data-rlblock-del]').forEach((b) => (b.onclick = () => { d.sites_block = d.sites_block.filter((h) => h !== b.dataset.rlblockDel); rlChange(); }));
+  $$('[data-rlallow]').forEach((b) => (b.onclick = () => {
+    const h = b.dataset.rlallow;
+    if (rlMatch(h, d.sites_block) || d.sites_block.some((x) => x.endsWith('.' + h))) {
+      if (!confirm(`${h} 안에 '막을 사이트'로 정한 곳이 있어요. 그곳은 계속 막혀요. 계속할까요?`)) return;
+    }
+    if (!d.sites_allow.includes(h)) d.sites_allow.push(h);
+    rlChange();
+  }));
+  $$('[data-rlunblock]').forEach((b) => (b.onclick = () => { const h = b.dataset.rlunblock; d.sites_block = d.sites_block.filter((x) => !(h === x || h.endsWith('.' + x))); rlChange(); }));
+}
+$('#rlAppsOn').onchange = (e) => { RL.d.apps_on = e.target.checked; rlChange(); };
+$$('[name="rlMode"]').forEach((r) => (r.onchange = () => { if (r.checked) { RL.d.sites_mode = r.value; rlChange(); } }));
+$('#rlAppForm').onsubmit = (e) => {
+  e.preventDefault();
+  const v = rlExe($('#rlAppIn').value);
+  if (!v || v === '.exe') return;
+  if (!RL.d.apps_allow.includes(v)) RL.d.apps_allow.push(v);
+  $('#rlAppIn').value = ''; rlChange();
+};
+function addSites(listName, input) {
+  const hosts = String(input).split(/[\s,]+/).map(rlHost).filter((h) => h && h.includes('.'));
+  if (!hosts.length) { toast('사이트 주소를 입력하세요. 예: ebs.co.kr'); return false; }
+  for (const h of hosts) if (!RL.d[listName].includes(h)) RL.d[listName].push(h);
+  rlChange(); return true;
+}
+$('#rlAllowForm').onsubmit = (e) => { e.preventDefault(); if (addSites('sites_allow', $('#rlAllowIn').value)) $('#rlAllowIn').value = ''; };
+$('#rlBlockForm').onsubmit = (e) => { e.preventDefault(); if (addSites('sites_block', $('#rlBlockIn').value)) $('#rlBlockIn').value = ''; };
+$('#rlStudy').onclick = () => addSites('sites_allow', STUDY_SITES.join(' '));
+$('#rlWebtoon').onclick = () => addSites('sites_block', WEBTOON_SITES.join(' '));
+const rlRow = (seatId, d) => ({ seat_id: seatId, ...d, updated_at: new Date().toISOString() });
+$('#rlSave').onclick = async () => {
+  const id = RL.seat, d = RL.d;
+  if (d.apps_on && !d.apps_allow.length && !confirm('허용한 프로그램이 하나도 없어요. 저장하면 아이 PC의 모든 프로그램이 꺼져요. 저장할까요?')) return;
+  if (d.sites_mode === 'allow' && !d.sites_allow.length && !confirm('허용한 사이트가 하나도 없어요. 저장하면 모든 사이트가 막혀요. 저장할까요?')) return;
+  const { data, error } = await sb.from('seat_rules').upsert(rlRow(id, d)).select().single();
+  if (error) return toast('저장 실패: ' + error.message);
+  S.rules.set(id, data); RL.dirty = false;
+  renderRules(); renderSeats(); renderModal();
+  toast(isOnline(S.seats.get(id)) ? '🛡 저장했어요. 몇 초 안에 PC에 적용돼요.' : '🛡 저장했어요. PC가 켜지면 적용돼요.');
+};
+$('#rlCopy').onclick = async () => {
+  if (RL.dirty) return toast('먼저 저장해 주세요.');
+  const others = sortedSeats().filter((s) => s.id !== RL.seat);
+  if (!confirm(`이 사용 제한을 다른 PC ${others.length}대(${others.map((s) => s.name).join(', ')})에도 똑같이 적용할까요?`)) return;
+  const { data, error } = await sb.from('seat_rules').upsert(others.map((s) => rlRow(s.id, RL.d))).select();
+  if (error) return toast('적용 실패: ' + error.message);
+  for (const r of data || []) S.rules.set(r.seat_id, r);
+  renderSeats(); toast(`🛡 ${others.length}대에 똑같이 적용했어요.`);
+};
 
 // ---------- 사용 기록 ----------
 // 손님 PC가 1분마다 올리는 기록: use_sessions(실제 사용), power_log(켜짐/꺼짐)

@@ -164,6 +164,7 @@
         <div class="ps-seat"><span id="mPasses">이용권 없음</span><button class="btn small" id="mGivePass">🎟 이용권 주기</button></div>
         <div class="ps-seat"><span id="mAngels">수호천사 발동권 없음</span><button class="btn small" id="mGiveAngel">👼 발동권 주기</button></div>
         <div class="ps-seat"><span id="mUsageLine">사용 기록</span><button class="btn small" id="mUsage">📊 사용 기록 보기</button></div>
+        <div class="ps-seat"><span id="mRules">사용 제한 없음</span><button class="btn small" id="mRulesBtn">🛡 사용 제한</button></div>
         <div class="ctl-title">제어</div>
         <div class="ctl ctl4">
           <button class="btn" data-cmd="lock">🔒 잠금</button>
@@ -199,6 +200,54 @@
       <div class="sheet-body chat-only">
         <div class="chat" id="cChat"></div>
         <form class="chat-send" id="cChatForm"><input id="cChatText" placeholder="메시지 입력" maxlength="500" autocomplete="off"><button class="btn primary">보내기</button></form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 사용 제한 (허용한 프로그램·사이트만) -->
+  <div class="modal hidden" id="rlModal">
+    <div class="sheet">
+      <div class="sheet-head"><b id="rlTitle">🛡 사용 제한</b><button class="icon-btn" id="rlClose">✕</button></div>
+      <div class="sheet-body">
+        <p class="cp-hint">정한 내용은 몇 초 안에 그 PC에 적용돼요. PC가 꺼져 있으면 켜질 때 적용돼요. 아이 PC는 허용 안 된 프로그램을 끄거나 사이트를 막을 때 남은 시간 창에 알려 줘요.</p>
+        <div class="rl-sec">
+          <label class="rl-switch"><input type="checkbox" id="rlAppsOn"> <b>💻 허용한 프로그램만 쓰기</b></label>
+          <div class="cp-hint">켜면 아래에서 허용한 프로그램 말고는 켜자마자 꺼져요. Windows 기본 화면(바탕화면·파일 탐색기·설정·메모장 등)은 항상 쓸 수 있어요. 명령 프롬프트·PowerShell은 허용해야 쓸 수 있어요.</div>
+          <div id="rlAppsBody">
+            <div class="ctl-title">허용한 프로그램</div>
+            <div class="rl-chips" id="rlApps"></div>
+            <div class="rl-warn hidden" id="rlWarn"></div>
+            <div class="ctl-title">이 PC에서 켠 적 있는 프로그램 (눌러서 허용)</div>
+            <div id="rlSeenApps" class="rl-list"></div>
+            <form class="rl-add" id="rlAppForm"><input id="rlAppIn" placeholder="직접 추가: 실행 파일 이름 (예: hwp.exe)" autocomplete="off"><button class="btn small">추가</button></form>
+          </div>
+        </div>
+        <div class="rl-sec">
+          <b>🌐 인터넷 사이트</b>
+          <div class="rl-modes">
+            <label><input type="radio" name="rlMode" value="off"> 제한 없음</label>
+            <label><input type="radio" name="rlMode" value="allow"> 허용한 사이트만</label>
+            <label><input type="radio" name="rlMode" value="block"> 정한 사이트만 막기</label>
+          </div>
+          <div id="rlAllowBox">
+            <div class="ctl-title">허용한 사이트 (그 안의 모든 페이지 포함)</div>
+            <div class="rl-chips" id="rlSitesAllow"></div>
+            <form class="rl-add" id="rlAllowForm"><input id="rlAllowIn" placeholder="예: ebs.co.kr" autocomplete="off" inputmode="url"><button class="btn small">추가</button></form>
+            <button type="button" class="btn small" id="rlStudy">📚 EBS·에듀넷 한 번에 넣기</button>
+          </div>
+          <div id="rlBlockBox">
+            <div class="ctl-title">막을 사이트 (허용한 사이트 안에 있어도 막혀요)</div>
+            <div class="rl-chips" id="rlSitesBlock"></div>
+            <form class="rl-add" id="rlBlockForm"><input id="rlBlockIn" placeholder="예: comic.naver.com" autocomplete="off" inputmode="url"><button class="btn small">추가</button></form>
+            <button type="button" class="btn small" id="rlWebtoon">📵 웹툰 사이트 한 번에 넣기</button>
+            <div class="cp-hint">예) 네이버 검색은 되고 웹툰만 막으려면: 허용에 naver.com, 막을 사이트에 웹툰을 넣으세요.</div>
+          </div>
+          <div class="ctl-title">막힌 사이트 (아이가 열려고 했던 곳)</div>
+          <div id="rlSeenSites" class="rl-list"></div>
+          <div class="cp-hint">인터넷은 크롬·엣지·웨일로 쓰세요. 파이어폭스는 사이트 제한을 따르지 않아서 켜면 꺼져요. 허용한 사이트가 깨져 보이면, 그 사이트가 같이 쓰는 주소가 위 '막힌 사이트'에 나타나요. 눌러서 허용하세요.</div>
+        </div>
+        <button class="btn primary wide" id="rlSave">저장됨</button>
+        <button class="btn small wide hidden" id="rlCopy">이 설정을 다른 PC에도 똑같이 적용</button>
       </div>
     </div>
   </div>
